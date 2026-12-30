@@ -79,7 +79,7 @@ public final class MainActivity extends Activity {
                 WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
                 WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
         args=new Shizuku.UserServiceArgs(new ComponentName(this, PolicyService.class))
-                .processNameSuffix("policy").daemon(false).version(1);
+                .processNameSuffix("policy").daemon(false).version(2);
         Shizuku.addBinderReceivedListenerSticky(received);
         Shizuku.addBinderDeadListener(lost);
         Shizuku.addRequestPermissionResultListener(permission);
@@ -114,6 +114,11 @@ public final class MainActivity extends Activity {
     }
 
     private void execute(int action){
+        if(action!=Profile.CHECK) throw new IllegalArgumentException();
+        execute(action,0,0);
+    }
+
+    private void execute(int action,long ticket,int acknowledgement){
         if(busy) return;
         if(service==null){ refresh(); return; }
         busy=true;
@@ -126,7 +131,7 @@ public final class MainActivity extends Activity {
                 t("Сохраняем и проверяем…","Saving and verifying…"),18,ink,true);
         new Thread(()->{
             Bundle result;
-            try { result=worker.inspect(action); }
+            try { result=worker.inspect(action,ticket,acknowledgement); }
             catch(Exception e){ result=null; }
             Bundle b=result;
             ui.post(()->{
@@ -176,8 +181,8 @@ public final class MainActivity extends Activity {
             });
         }
         line(body,t("Настройка без компьютера","Set up without a PC"),19,ink,true);
-        line(body,t("1. Подключитесь к Wi-Fi. В параметрах разработчика включите беспроводную отладку.\n\n2. В Shizuku выберите сопряжение. В настройках отладки откройте сопряжение по коду и введите код в уведомлении Shizuku.\n\n3. Нажмите «Запустить» в Shizuku, вернитесь сюда и разрешите доступ.",
-                "1. Join Wi-Fi. Turn on Wireless debugging in Developer options.\n\n2. Choose Pairing in Shizuku. Select pairing by code in Wireless debugging and enter the code in the Shizuku notification.\n\n3. Start Shizuku, return here and grant access."),16,muted,false);
+        line(body,t("1. Подключитесь к Wi-Fi. В параметрах разработчика включите отладку по USB и беспроводную отладку.\n\n2. В Shizuku выберите сопряжение. В настройках отладки откройте сопряжение по коду и введите код в уведомлении Shizuku.\n\n3. Нажмите «Запустить» в Shizuku, вернитесь сюда и разрешите доступ.",
+                "1. Join Wi-Fi. Turn on USB and wireless debugging in Developer options.\n\n2. Choose Pairing in Shizuku. Select pairing by code in Wireless debugging and enter the code in the Shizuku notification.\n\n3. Start Shizuku, return here and grant access."),16,muted,false);
         button(t("Проверить подключение","Check connection"),false,v->refresh());
         helpButton();
     }
@@ -185,23 +190,33 @@ public final class MainActivity extends Activity {
     private void render(Bundle b){
         header();
         int kind=b.getInt("profile"), zen=b.getInt("zen"), mask=b.getInt("active");
-        boolean ok=b.getBoolean("supported"), same=b.getBoolean("same");
-        boolean stock=kind==Profile.STOCK, fixed=kind==Profile.FIXED;
+        int level=b.getInt("level");
+        boolean ok=level!=Profile.READ_ONLY && b.getBoolean("contract"), same=b.getBoolean("same");
+        boolean stock=kind==Profile.STOCK, fixed=kind==Profile.FIXED, limited=kind==Profile.LIMITED;
         boolean quiet=fixed && same && (zen==0 || (zen==1 && mask==Profile.BASE &&
                 (b.getInt("flags") & 2)!=0 && b.getInt("calls")==2 && (b.getInt("effects")&256)==0));
         boolean chats=(mask&256)!=0 && b.getInt("senders")==1;
         String title=quiet?t("Политика исправлена","Policy fixed"):
+                limited?t("Частичное исправление","Partial fix"):
                 chats?t("Беседы могут звучать","Chats can make sound"):t("Другие настройки","Different settings");
-        String detail=quiet?t("Беседы, события и напоминания будут без звука и вибрации при включённом режиме.",
-                "DND will silence chats, events and reminders."):
+        String detail=quiet?t("По настройкам DND беседы, события и напоминания должны приходить без звука и вибрации.",
+                "DND is configured to silence chats, events and reminders."):
+                limited?t("Три исключения отключены. Приоритетные каналы всё ещё могут звучать.",
+                "Three exceptions are off. Priority channels may still make sound."):
                 chats?t("Разрешены все беседы, даже если обычные сообщения запрещены.",
                 "All conversations are allowed, even if ordinary messages are blocked."):
                 t("Проверьте исключения. Приложение сравнивает настройки с проверенным профилем.",
                 "Review exceptions. The app compares settings with a tested profile.");
         banner(title,detail,quiet?mint:sand,quiet?good:warn);
+        if(level==Profile.EXPERIMENTAL)
+            line(body,t("Эту сборку или конфигурацию не тестировали. Изменения могут затронуть расписание и важные оповещения.",
+                "Untested build or configuration. Changes may affect schedules and important alerts."),15,warn,true);
         String result=b.getString("result","");
         if(result.equals("restored")) toast(t("Исходный профиль возвращён","Original profile restored"));
-        if(result.equals("applied")) toast(t("Исправление проверено","Fix verified"));
+        if(result.equals("applied")) toast(t("Настройки проверены","Settings verified"));
+        if(result.equals("rolledBack"))
+            line(body,t("Расписание не приняло изменение. Предыдущие настройки восстановлены.",
+                "The schedule did not follow the change. Previous settings restored."),16,warn,true);
         if(result.equals("verify") || result.equals("refused"))
             line(body,t("Изменение не подтверждено. Проверьте настройки повторно.","Change not confirmed. Check again."),16,warn,true);
         line(body,t("Исключения","Exceptions"),18,ink,true);
@@ -210,26 +225,106 @@ public final class MainActivity extends Activity {
         row(box,t("События","Events"),allowed(mask,2));
         row(box,t("Напоминания","Reminders"),allowed(mask,1));
         row(box,t("Приоритетные каналы","Priority channels"),(b.getInt("flags")&2)==0?yes():no());
-        row(box,t("Расписание","Schedule"),same?t("Совпадает","Matches"):t("Проверить","Review"));
+        row(box,t("Расписание","Schedule"),!same?t("Проверить","Review"):
+                b.getInt("count")==0?t("Нет","None"):t("Совпадает","Matches"));
         line(body,zen==0?t("Сейчас «Не беспокоить» выключен","DND is currently off"):
                 t("Режим активен. Для изменения выключите его.","DND is on. Turn it off to make changes."),15,muted,false);
-        if(ok && same && (fixed || stock)){
-            if(zen==0) button(stock?t("Исправить политику","Fix policy"):t("Вернуть исходные настройки","Restore original settings"),
-                    stock,v->execute(stock?Profile.APPLY:Profile.RESTORE));
-            line(body,stock?t("Исправление отключит четыре исключения выше. Избранные, повторные звонки, будильники и медиа останутся разрешены.",
-                    "Fixing turns off the first four exceptions. Starred contacts, repeat callers, alarms and media stay allowed."):
-                    t("Откат снова разрешит все беседы, события, напоминания и приоритетные каналы.",
-                    "Restoring allows all chats, events, reminders and priority channels again."),14,muted,false);
+        if(ok && same && (fixed || limited || stock)){
+            if(zen==0) button(stock?t("Как исправить","Review fix"):t("Как вернуть настройки","Review restore"),
+                    true,v->review(b,stock?Profile.APPLY:Profile.RESTORE));
         } else {
-            line(body,!ok?t("Только проверка. Запись проверена для основного пользователя Xiaomi 13 на OS3.0.307.0.WMCMIXM.",
-                "Read only. Writing is tested for the primary user on Xiaomi 13 OS3.0.307.0.WMCMIXM."):
-                t("Только проверка. Профиль или расписание отличаются от проверенных. Ваши настройки сохранены.",
-                "Read only. Profile or schedule differs from the tested configuration. Settings left intact."),15,warn,true);
+            line(body,!ok?t("Только проверка. Нужны HyperOS, основной пользователь и совместимый системный интерфейс.",
+                "Read only. Requires HyperOS, the primary user and compatible system APIs."):
+                t("Только проверка. Профиль или правила отличаются от поддерживаемых. Ваши настройки сохранены.",
+                "Read only. The profile or rules differ from supported settings. Settings left intact."),15,warn,true);
         }
-        button(t("Проверить снова","Check again"),!stock,v->execute(Profile.CHECK));
+        button(t("Проверить снова","Check again"),false,v->execute(Profile.CHECK));
         helpButton();
     }
 
+    private CompoundButton choice(String label, boolean radio){
+        CompoundButton c=radio ? new RadioButton(this) : new CheckBox(this);
+        c.setText(label);
+        c.setTextColor(ink);
+        c.setButtonTintList(ColorStateList.valueOf(blue));
+        c.setTextSize(15);
+        c.setMinHeight(dp(52));
+        c.setPadding(dp(6),dp(8),dp(4),dp(8));
+        c.setFilterTouchesWhenObscured(true);
+        c.setId(View.generateViewId());
+        return c;
+    }
+
+    private void review(Bundle b,int action){
+        header();
+        boolean fix=action==Profile.APPLY;
+        boolean risk=b.getInt("level")==Profile.EXPERIMENTAL;
+        boolean partial=!b.getBoolean("channels") || b.getInt("profile")==Profile.LIMITED;
+        banner(fix?t("Перед исправлением","Before fixing"):t("Перед откатом","Before restoring"),
+                t("Прочитайте до конца и ответьте на вопрос. Пока ничего не изменилось.",
+                  "Read to the end and answer the question. Nothing has changed yet."),soft,blue);
+        if(risk) {
+            banner(t("На этой версии не тестировали","Untested on this version"),
+                    t("Прошивка может применить изменение лишь частично. Расписание может работать иначе, важный звонок или будильник можно пропустить. Если система запретит запись, автоматический откат может не сработать.",
+                      "This build may apply only part of the change. Schedules may behave differently. You could miss calls or alarms. If the system blocks writes, automatic rollback may fail."),sand,warn);
+        }
+        line(body,t("1. Что изменится","1. What changes"),19,ink,true);
+        line(body,fix?t("При включённом DND беседы, события и напоминания календаря потеряют право звучать и вибрировать. Уведомления останутся в шторке.",
+                "During DND, chats, events and calendar reminders lose permission to make sound or vibrate. Notifications stay in the notification shade."):
+                t("DND снова разрешит все беседы, события и напоминания. Они смогут звучать даже ночью. Это возврат профиля Xiaomi 13, без сброса телефона.",
+                "DND will allow all chats, events and reminders to make sound again, even at night. This restores the Xiaomi 13 profile without resetting the phone."),16,ink,false);
+        line(body,partial?t("Приоритетные каналы останутся разрешены и могут звучать.","Priority channels stay allowed and may make sound."):
+                fix?t("Приложение также запросит запрет обхода DND для приоритетных каналов. Проверьте результат после записи.",
+                      "The app will also request blocking priority channel bypass. Check the result after saving."):
+                    t("Приоритетные каналы снова смогут обходить DND.","Priority channels will be able to bypass DND again."),16,muted,false);
+        line(body,t("2. Как проверить","2. How to check"),19,ink,true);
+        line(body,t("Сохраните текущие настройки. Профиль оставляет избранные и повторные звонки, будильники и медиа разрешёнными. После записи включите DND и проверьте сообщение, звонок, тестовый будильник и расписание, прежде чем полагаться на них.",
+                "Note your settings. The profile keeps starred and repeat calls, alarms and media allowed. After saving, enable DND and test a message, call, alarm and schedule before relying on them."),16,ink,false);
+        line(body,t("3. Как отменить","3. How to undo"),19,ink,true);
+        line(body,t("Удаление приложения не отменяет запись. Выключите DND, запустите Shizuku, откройте DND Fix и выберите обратное действие. Если оно недоступно, проверьте исключения и расписание в настройках звука телефона.",
+                "Uninstalling does not undo the change. Turn off DND, start Shizuku, open DND Fix and select the reverse action. If unavailable, review exceptions and schedules in the phone’s sound settings."),16,ink,false);
+        LinearLayout test=panel(card,14);
+        line(test,t("Что вернёт прежнюю политику?","How do you undo this?"),17,ink,true);
+        RadioGroup answers=new RadioGroup(this);
+        CompoundButton correct=choice(t("Обратное действие в DND Fix","The reverse action in DND Fix"),true);
+        CompoundButton wrong=choice(t("Удаление DND Fix","Uninstalling DND Fix"),true);
+        answers.addView(wrong);
+        answers.addView(correct);
+        test.addView(answers);
+        CompoundButton read=choice(t("Я прочитал инструкцию и понимаю изменения","I read the instructions and understand the changes"),false);
+        CompoundButton accept=choice(t("Принимаю риск на непроверенной версии","I accept the risks on this untested version"),false);
+        body.addView(read);
+        if(risk) body.addView(accept);
+        Button confirm=button(fix?t("Исправить политику","Fix policy"):t("Вернуть исходные настройки","Restore original settings"),true,null);
+        button(t("Отмена","Cancel"),false,v->execute(Profile.CHECK));
+        boolean[] reached={false};
+        Runnable update=()->{
+            boolean end=body.isLaidOut() && !body.isLayoutRequested() && scroll.getHeight()>0 && !scroll.canScrollVertically(1);
+            reached[0]|=end;
+            boolean ready=Profile.ready(reached[0],correct.isChecked(),read.isChecked(),risk,accept.isChecked());
+            confirm.setEnabled(ready);
+            confirm.setAlpha(ready?1f:0.42f);
+        };
+        confirm.setEnabled(false);
+        confirm.setOnClickListener(v->{
+            if(visible && Profile.ready(reached[0],correct.isChecked(),read.isChecked(),risk,accept.isChecked()))
+                execute(action,b.getLong("ticket"),Profile.READ|(risk?Profile.RISK:0));
+        });
+        answers.setOnCheckedChangeListener((group,id)->{
+            if(id==wrong.getId()) toast(t("Удаление не отменяет настройку. См. шаг 3.","Uninstalling keeps the change. See step 3."));
+            update.run();
+        });
+        read.setOnCheckedChangeListener((v,checked)->update.run());
+        accept.setOnCheckedChangeListener((v,checked)->update.run());
+        scroll.setOnScrollChangeListener((v,x,y,oldX,oldY)->update.run());
+        body.addOnLayoutChangeListener(new View.OnLayoutChangeListener(){
+            @Override public void onLayoutChange(View view,int l,int t,int r,int d,int ol,int ot,int or,int od){
+                view.removeOnLayoutChangeListener(this);
+                scroll.scrollTo(0,0);
+                update.run();
+            }
+        });
+    }
     private String no(){ return t("Нет","Off"); }
     private String yes(){ return t("Да","On"); }
     private String allowed(int mask,int bit){ return (mask&bit)!=0 ? yes():no(); }
@@ -266,6 +361,7 @@ public final class MainActivity extends Activity {
         return v;
     }
     private void header(){
+        scroll.setOnScrollChangeListener(null);
         scroll.scrollTo(0,0);
         body.removeAllViews();
         LinearLayout h=column(0);
@@ -279,9 +375,9 @@ public final class MainActivity extends Activity {
         title.setPadding(dp(12),0,0,0);
         title.setAccessibilityHeading(true);
         title.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
-        TextView version=line(h,"v1.0",14,muted,false);
+        TextView version=line(h,"v1.1",14,muted,false);
         version.setLayoutParams(new LinearLayout.LayoutParams(-2,-2));
-        line(body,Build.MODEL+"  ·  "+Build.VERSION.INCREMENTAL,13,muted,false).setPadding(0,dp(10),0,dp(18));
+        line(body,Build.MODEL+"  ·  Android "+Build.VERSION.RELEASE+"  ·  "+Build.VERSION.INCREMENTAL,13,muted,false).setPadding(0,dp(10),0,dp(18));
     }
     private void banner(String title,String message,int color,int accent){
         LinearLayout l=panel(color,18);
@@ -307,7 +403,7 @@ public final class MainActivity extends Activity {
         params.setMargins(0,dp(top),0,dp(bottom));
         return params;
     }
-    private void button(String text,boolean primary,View.OnClickListener click){
+    private Button button(String text,boolean primary,View.OnClickListener click){
         Button b=new Button(this);
         b.setAllCaps(false);
         b.setText(text);
@@ -320,6 +416,7 @@ public final class MainActivity extends Activity {
         b.setOnClickListener(click);
         b.setFilterTouchesWhenObscured(true);
         body.addView(b,withMargin(10,4));
+        return b;
     }
     private void helpButton(){
         button(t("Как это работает","How it works"),false,v->new AlertDialog.Builder(this)

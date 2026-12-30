@@ -78,7 +78,7 @@ def build(tmp):
         aidl/package/"IPolicy.aidl")
     run("javac", "-encoding", "UTF-8", "-source", "8", "-target", "8", "-Xlint:-options", "-cp", os.pathsep.join(map(str,[api,*jars,annotations(tmp)])),
         "-d", classes, *sorted((SRC/"java").rglob("*.java")), tmp/package/"IPolicy.java")
-    run(tool("d8"), "--min-api", "34", "--lib", api, "--output", tmp,
+    run(tool("d8"), "--min-api", "33", "--lib", api, "--output", tmp,
         *sorted(classes.rglob("*.class")), *jars)
     run(tool("aapt2"), "compile", "--dir", SRC/"res", "-o", tmp/"res.zip")
     run(tool("aapt2"), "link", "-I", api, "--manifest", SRC/"AndroidManifest.xml",
@@ -95,7 +95,7 @@ def build(tmp):
         run("keytool", "-genkeypair", "-keystore", key, "-storepass:file", password,
             "-keyalg", "RSA", "-keysize", "3072", "-validity", "10000", "-alias", "release",
             "-dname", "CN=DND Fix")
-    apk = OUT/"DND-Fix-1.0.0.apk"
+    apk = OUT/"DND-Fix-1.1.0.apk"
     run(tool("apksigner"), "sign", "--ks", key, "--ks-pass", "file:"+str(password),
         "--out", apk, tmp/"aligned.apk")
     run(tool("apksigner"), "verify", "--print-certs", apk)
