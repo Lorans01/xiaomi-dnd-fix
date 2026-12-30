@@ -1,5 +1,9 @@
 # DND Fix for Xiaomi HyperOS
 
+**Minimum for DND Fix 1.1.0 — both HyperOS 1.0 and Android 13 (API 33).** Xiaomi, Redmi and POCO. Android 13–14 supports a partial fix. MIUI writes are unavailable.
+
+**Install and start [Shizuku 13 or later](https://shizuku.rikka.app/download/) separately in ADB mode.** The 1.1.0 APK includes the client library only. Shizuku is required to inspect, fix or restore the policy. Once configured, DND works independently.
+
 [**Download signed APK**](https://github.com/Lorans01/xiaomi-dnd-fix/releases/download/v1.1.0/DND-Fix-1.1.0.apk) · [Checksums and releases](https://github.com/Lorans01/xiaomi-dnd-fix/releases) · [Русский](../README.md)
 
 DND Fix checks the built-in Do Not Disturb policy. HyperOS can allow all conversations even when ordinary messages are blocked. The app can change this exception and restore the measured original profile. It leaves the system tile and schedule in control.
